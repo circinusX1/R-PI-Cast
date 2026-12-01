@@ -78,9 +78,31 @@ function initResizer() {
 }
 
 function setupEvents() {
-    // Playlist Selection Box Change Event (Single-click / selection change loads channels instantly)
+    // Local channel filter
+    $(document).on('input', '#channel-filter', function() {
+        const query = $(this).val().toLowerCase();
+        renderChannels(allChannels, query);
+    });
+
+    // Global find-all-chan
+    $('#btn-find-all-chan').on('click', function() {
+        const query = $('#find-all-chan-input').val().trim();
+        if (query.length < 2) {
+            showAlert('Search needs at least 2 characters.', 'warning');
+            return;
+        }
+        searchAllChannels(query);
+    });
+
+    $(document).on('keypress', '#find-all-chan-input', function(e) {
+        if (e.which === 13) {
+            e.preventDefault();
+            $('#btn-find-all-chan').click();
+        }
+    });
+
+    // Disable single-click loading on playlist-list, load ONLY on double-click:
     $(document).on('click change', '#playlist-list', function(e) {
-        // Prevent single click or selection change from loading channels
         e.preventDefault();
     });
 
@@ -88,6 +110,9 @@ function setupEvents() {
         const file = $(this).val();
         if (file) {
             loadChannels(file);
+            // Switch to channels tab
+            const tab = new bootstrap.Tab(document.getElementById('tab-channels-btn'));
+            tab.show();
         }
     });
 
@@ -98,7 +123,7 @@ function setupEvents() {
         showAlert('Country list reset.', 'info');
     });
 
-    // Substring filter in search_cntry (live filter of playlist-list)
+    // Substring filter in search_cntry
     $(document).on('input', '#search_cntry', function() {
         const query = $(this).val().toLowerCase().trim();
         if (!query) {
@@ -111,13 +136,7 @@ function setupEvents() {
         populatePlaylistSidebar(filteredOptions, false);
     });
 
-    // Channel Filter Input (local live filtering of loaded channels)
-    $(document).on('input', '#channel-filter', function() {
-        const query = $(this).val().toLowerCase();
-        renderChannels(allChannels, query);
-    });
-
-    // Stop Button
+    // Stop Button (top)
     $('#btn-stop').on('click', function() {
         $.post('', { action: 'stop' }, function(res) {
             if (res.ok) {
@@ -134,7 +153,27 @@ function setupEvents() {
         });
     });
 
-    // SND Toggle Change
+    // Player tab Stop Play
+    $('#btn-player-stop').on('click', function() {
+        stopPlayer();
+        showAlert('Local player stopped.', 'info');
+    });
+
+    // Player tab Cast button
+    $('#btn-player-cast').on('click', function() {
+        if (castPlayingUrl) {
+            stopCast();
+            updatePlayerCastButton(false);
+            return;
+        }
+        if (!currentPlayingUrl) {
+            showAlert('Play a stream first, then cast it.', 'warning');
+            return;
+        }
+        startCast(currentPlayingUrl, $('#player-title').text().replace(/.*\s/, '') || 'Stream');
+    });
+
+    // SND Toggle
     $('#chk-snd').on('change', function() {
         const on = $(this).is(':checked') ? '1' : '0';
         $.post('', { action: 'snd', on: on }, function(res) {
@@ -144,29 +183,28 @@ function setupEvents() {
         });
     });
 
-    // Play Stream via Table Action Buttons (delegated)
+    // Play Stream via Table Action Buttons
     $(document).on('click', '.btn-play', function() {
         const url = $(this).data('url');
         const name = $(this).data('name');
         showSystemCommand(url);
         playStream(url, name);
+        // Switch to player tab
+        const tab = new bootstrap.Tab(document.getElementById('tab-player-btn'));
+        tab.show();
     });
 
-    // Open HTML stream URL in a new popup window via play.php
+    // HTML popup play
     $(document).on('click', '.btn-play-popup', function() {
         const url = $(this).data('url');
-        const name = $(this).data('name') || 'Stream Popup';
         const popupUrl = 'play.php?url=' + encodeURIComponent(url);
-        
-        const width = 800;
-        const height = 600;
+        const width = 800, height = 600;
         const left = (window.screen.width - width) / 2;
         const top = (window.screen.height - height) / 2;
-        
         window.open(popupUrl, '_blank', `width=${width},height=${height},top=${top},left=${left},resizable=yes,scrollbars=yes`);
     });
 
-    // HDMI toggle
+    // HDMI / CAST row buttons (keep existing behavior, remove early returns)
     $(document).on('click', '.btn-hdmi', function() {
         if (disableHdmi) return;
         const btn = $(this);
@@ -206,16 +244,34 @@ function setupEvents() {
         });
     });
 
-    // CAST toggle
     $(document).on('click', '.btn-cast', function() {
         if (disableCast) return;
         const url = $(this).data('url');
         const name = $(this).data('name') || 'stream';
         if (castPlayingUrl === url) {
             stopCast();
+            updatePlayerCastButton(false);
             return;
         }
         startCast(url, name);
+    });
+
+    // Stop stream when leaving Player tab
+    $(document).on('shown.bs.tab', '#mainTabs button', function(e) {
+        const target = $(e.target).attr('data-bs-target');
+        if (target !== '#tab-player' && currentPlayingUrl) {
+            stopPlayer();
+        }
+    });
+
+    // Stop on page leave
+    $(window).on('beforeunload pagehide', function() {
+        if (currentPlayingUrl) {
+            stopPlayer();
+        }
+        if (castPlayingUrl) {
+            stopCast();
+        }
     });
 }
 
@@ -291,8 +347,8 @@ function renderChannels(channels, filterQuery) {
 
         let streamColumnContent = '';
         if (isHtmlStream) {
-            const hdmiAttr = disableHdmi ? 'disabled' : 'disabled';
-            const castAttr = disableCast ? 'disabled' : 'disabled';
+            const hdmiAttr = 'disabled';
+            const castAttr = 'disabled';
 
             streamColumnContent = `
                 <div class="d-flex align-items-center gap-2">
@@ -311,7 +367,7 @@ function renderChannels(channels, filterQuery) {
         } else {
             const hdmiBtnClass = disableHdmi ? 'btn-secondary' : (hdmiPlayingUrl === ch.url ? 'btn-success' : 'btn-primary');
             const hdmiAttr = disableHdmi ? 'disabled' : '';
-            
+
             const castBtnClass = disableCast ? 'btn-secondary' : (castPlayingUrl === ch.url ? 'btn-success' : 'btn-primary');
             const castAttr = disableCast ? 'disabled' : '';
 
@@ -523,6 +579,7 @@ function startCast(url, name) {
         load(session).then(function() {
             castPlayingUrl = url;
             paintOutputButtons();
+            updatePlayerCastButton(true);
             const dev = session.getCastDevice ? session.getCastDevice() : null;
             $('#cast-discovery').val(dev && dev.friendlyName ? ('Casting to ' + dev.friendlyName) : 'Casting');
             showAlert('Casting ' + name, 'success');
@@ -543,22 +600,26 @@ function stopCast() {
     if (!castReady || !window.cast || !cast.framework) {
         castPlayingUrl = '';
         paintOutputButtons();
+        updatePlayerCastButton(false);
         return;
     }
     const session = cast.framework.CastContext.getInstance().getCurrentSession();
     if (!session) {
         castPlayingUrl = '';
         paintOutputButtons();
+        updatePlayerCastButton(false);
         return;
     }
     session.endSession(true).then(function() {
         castPlayingUrl = '';
         paintOutputButtons();
+        updatePlayerCastButton(false);
         $('#cast-discovery').val('Disconnected');
         showAlert('Cast stopped.', 'success');
     }).catch(function() {
         castPlayingUrl = '';
         paintOutputButtons();
+        updatePlayerCastButton(false);
     });
 }
 
@@ -568,7 +629,7 @@ function pollStatus() {
             if (res.play && res.play !== 'STOP') {
                 $('#status-line').html(`Last in <code>play/play.txt</code>: <code>${escapeHtml(res.play)}</code>`);
             } else {
-                $('#status-line').html('Ready. Select a playlist file from the list box.');
+                $('#status-line').html('Ready. Double click on a country, Then play a stream. If does not play try another stream.');
             }
         }
     });
@@ -582,7 +643,54 @@ function showAlert(message, type = 'info') {
     }, 4000);
 }
 
+function updatePlayerCastButton(isCasting) {
+    const btn = $('#btn-player-cast');
+    if (isCasting) {
+        btn.html('<i class="bi bi-cast"></i> Stop Cast').removeClass('btn-info').addClass('btn-warning text-dark');
+    } else {
+        btn.html('<i class="bi bi-cast"></i> Cast').removeClass('btn-warning text-dark').addClass('btn-info text-white');
+    }
+}
+
+function searchAllChannels(query) {
+    const q = query.toLowerCase();
+    const results = [];
+    let pending = fullPlaylistOptions.length;
+    if (pending === 0) {
+        showAlert('No playlists available to search.', 'warning');
+        return;
+    }
+    showAlert('Searching all countries for "' + query + '"...', 'info');
+    fullPlaylistOptions.forEach(opt => {
+        $.get('', { action: 'parse', file: opt.file }, function(res) {
+            if (res.ok && res.channels) {
+                res.channels.forEach(ch => {
+                    const name = (ch.name || '').toLowerCase();
+                    if (name.includes(q)) {
+                        ch.playlist_display = opt.text;
+                        results.push(ch);
+                    }
+                });
+            }
+        }).always(function() {
+            pending--;
+            if (pending === 0) {
+                allChannels = results;
+                renderChannels(allChannels, '');
+                if (results.length > 0) {
+                    showAlert('Found ' + results.length + ' channels matching "' + query + '".', 'success');
+                    const tab = new bootstrap.Tab(document.getElementById('tab-channels-btn'));
+                    tab.show();
+                } else {
+                    showAlert('No channels found matching "' + query + '".', 'warning');
+                }
+            }
+        });
+    });
+}
+
 function escapeHtml(str) {
     return $('<div>').text(str).html();
 }
+
 
