@@ -56,4 +56,11 @@ Try couple of them, they might not be online or outdated.
 
 [WebDemo](https://ghitara.com/fast-tv)
 
+-- -- 
+
+### Thx.
+   * [buy me a ☕](https://www.paypal.com/paypalme/ghitara106)
+   * [buy me a ☕](https://www.paypal.com/ncp/payment/UY6RJK9AQ6HVC)
+
+
 
